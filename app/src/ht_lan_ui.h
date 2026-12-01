@@ -12,6 +12,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace rex::ui {
 class ImGuiDrawer;
@@ -35,5 +38,15 @@ void JoinAddress(uint32_t ip);
 void FilterPad(uint32_t user, uint8_t* gamepad);
 std::unique_ptr<rex::ui::ImGuiDialog> CreateOverlay(rex::ui::ImGuiDrawer* drawer,
                                                     std::filesystem::path config_path);
+
+// Shared by these screens and the settings panel's Multiplayer tab (F5).
+// Renames local player `user` (0-3): the profile the game reads, ht_player_name_N and
+// the config file. Returns the name as stored, or empty (and changes nothing) when
+// `name` has no usable characters.
+std::string SetPlayerName(uint32_t user, std::string_view name,
+                          const std::filesystem::path& config_path);
+// Sets ht_lan_peers to `entries` and writes it to the config file.
+void SavePeerList(const std::vector<std::string>& entries,
+                  const std::filesystem::path& config_path);
 
 }  // namespace ht::lan

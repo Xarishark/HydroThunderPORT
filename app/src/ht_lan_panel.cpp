@@ -97,6 +97,45 @@ void FilterPad(uint32_t user, uint8_t* gamepad) {
   }
 }
 
+std::string SetPlayerName(uint32_t user, std::string_view name,
+                          const std::filesystem::path& config_path) {
+  const auto value = players::Sanitize(name);
+  if (value.empty()) return {};
+  const uint32_t i = std::min<uint32_t>(user, players::kCount - 1);
+  // The settings panel can be open before the kernel exists; the profiles then take
+  // the name from the setting when they are created.
+  if (auto* kernel = REX_KERNEL_STATE())
+    if (auto* p = kernel->user_profile(i)) p->set_name(value);
+  rex::cvar::SetFlagByName(players::Cvar(int(i)), value);
+  try {
+    ConfigEdit edit(config_path);
+    edit.Set(players::Cvar(int(i)), "\"" + value + "\"");
+    edit.Commit();
+  } catch (const std::exception& e) {
+    REXLOG_WARN("[ht-lan] could not save the player name: {}", e.what());
+  }
+  return value;
+}
+
+void SavePeerList(const std::vector<std::string>& entries,
+                  const std::filesystem::path& config_path) {
+  const auto value = JoinPeerList(entries);
+  rex::cvar::SetFlagByName("ht_lan_peers", value);
+  std::string quoted = "\"";
+  for (char c : value) {
+    if (c == '"' || c == '\\') quoted += '\\';
+    quoted += c;
+  }
+  quoted += '"';
+  try {
+    ConfigEdit edit(config_path);
+    edit.Set("ht_lan_peers", quoted);
+    edit.Commit();
+  } catch (const std::exception& e) {
+    REXLOG_WARN("[ht-lan] could not save the saved addresses: {}", e.what());
+  }
+}
+
 namespace {
 
 // Keypads for controllers; a keyboard types straight into the field.
@@ -243,18 +282,9 @@ class LanOverlay final : public rex::ui::ImGuiDialog {
   bool Confirm(Mode mode) {
     std::string value(text_);
     if (mode == Mode::kName) {
-      value = players::Sanitize(value);
+      value = SetPlayerName(user_, value, config_path_);
       if (value.empty()) return false;
       const uint32_t i = std::min<uint32_t>(user_, players::kCount - 1);
-      if (auto* p = REX_KERNEL_STATE()->user_profile(i)) p->set_name(value);
-      rex::cvar::SetFlagByName(players::Cvar(int(i)), value);
-      try {
-        ConfigEdit edit(config_path_);
-        edit.Set(players::Cvar(int(i)), "\"" + value + "\"");
-        edit.Commit();
-      } catch (const std::exception& e) {
-        REXLOG_WARN("[ht-lan] could not save the player name: {}", e.what());
-      }
       Toast("Player " + std::to_string(i + 1) + " is now \"" + value + "\"");
       return true;
     }
