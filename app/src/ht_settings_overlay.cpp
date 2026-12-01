@@ -23,6 +23,9 @@
 #include <imgui.h>
 #include <rex/cvar.h>
 
+#include "ht_lan_transport.h"
+#include "ht_lan_ui.h"
+#include "ht_player_names.h"
 #include "ht_version.h"
 
 REXCVAR_DEFINE_BOOL(ht_show_fps, false, "Game",
@@ -208,6 +211,19 @@ constexpr HtRow kGameRows[] = {
     Special(HtRowKind::kAbout, nullptr),
 };
 
+// LAN play. The name and the address list save as soon as they change and have no
+// default to reset to, so these rows name no cvar.
+constexpr HtRow kMultiplayerRows[] = {
+    HtRow{HtRowKind::kLanName, nullptr, "Player name", nullptr, nullptr, 0, false},
+    Sep(),
+    HtRow{HtRowKind::kLanPeers, nullptr, "Saved addresses (join by IP)", nullptr, nullptr, 0,
+          false},
+    Sep(),
+    Note("Everyone in a game must use the same ht_lan_port (36000 by default), and the firewall "
+         "must allow UDP 36000-36016 on private networks. Players 2-4 set their names by holding "
+         "Y on the game's Multiplayer screens."),
+};
+
 constexpr HtRow kFixRows[] = {
     Note("Compatibility switches. The defaults are already correct for this game."),
     Sep(),
@@ -247,6 +263,7 @@ constexpr HtTab kTabs[] = {
     {"Audio", kAudioRows, int(std::size(kAudioRows))},
     {"Input", kInputRows, int(std::size(kInputRows))},
     {"Game", kGameRows, int(std::size(kGameRows))},
+    {"Multiplayer", kMultiplayerRows, int(std::size(kMultiplayerRows))},
     {"Fixes", kFixRows, int(std::size(kFixRows))},
 };
 
@@ -787,6 +804,161 @@ void HtSettingsDialog::DrawAbout() {
   ImGui::TextDisabled("F5 settings    F6 frame rate    F4 all cvars    F3 debug overlay");
 }
 
+// Player 1's name, typed with the keyboard. The in-game screen (hold Y) is the way
+// for a controller and for players 2-4; both store the name the same way.
+void HtSettingsDialog::DrawLanName() {
+  const std::string current =
+      ht::players::Effective(0, rex::cvar::GetFlagByName(ht::players::Cvar(0)));
+  if (!lan_name_editing_) {
+    std::snprintf(lan_name_, sizeof(lan_name_), "%s", current.c_str());
+  }
+  ImGui::PushID("ht_lan_name");
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Player name");
+  HelpMarker("Player 1's name, shown to other players in lobbies and the match list. Press Enter "
+             "or click elsewhere to save it. The same name as holding Y on the game's Multiplayer "
+             "screens; it is stored as ht_player_name_1.");
+  ImGui::SameLine(kLabelWidth);
+  ImGui::SetNextItemWidth(kWidgetWidth);
+  // Gamertag rules: printable ASCII the game's fonts can draw, at most 15 characters.
+  ImGui::InputText(
+      "##v", lan_name_, sizeof(lan_name_), ImGuiInputTextFlags_CallbackCharFilter,
+      [](ImGuiInputTextCallbackData* data) {
+        return ht::players::Allowed(static_cast<unsigned>(data->EventChar)) ? 0 : 1;
+      });
+  lan_name_editing_ = ImGui::IsItemActive();
+  if (ImGui::IsItemDeactivatedAfterEdit() && current != lan_name_) {
+    const std::string stored = ht::lan::SetPlayerName(0, lan_name_, config_path_);
+    lan_name_status_ = stored.empty() ? "Needs a letter or number." : "Saved.";
+  }
+  if (!lan_name_status_.empty()) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", lan_name_status_.c_str());
+  }
+  ImGui::PopID();
+}
+
+void HtSettingsDialog::AddLanPeer(std::vector<std::string>& entries) {
+  std::string text = lan_add_;
+  text.erase(0, text.find_first_not_of(" \t"));
+  text.erase(text.find_last_not_of(" \t") + 1);
+  uint32_t ip = 0;
+  lan_peers_error_ = true;
+  if (auto problem = ht::lan::CheckPeerAddress(text, &ip); !problem.empty()) {
+    lan_peers_status_ = std::move(problem);
+    return;
+  }
+  const std::string address = ht::lan::AddressToString(ip);
+  for (const auto& entry : entries) {
+    if (ht::lan::ParseAddress(entry) == ip) {
+      lan_peers_status_ = address + " is already in the list.";
+      return;
+    }
+  }
+  if (entries.size() >= ht::lan::kMaxSavedPeers) {
+    lan_peers_status_ =
+        "The list is full (" + std::to_string(ht::lan::kMaxSavedPeers) + "). Remove one first.";
+    return;
+  }
+  entries.push_back(address);
+  ht::lan::SavePeerList(entries, config_path_);
+  ht::lan::SavedPeerChanged(ip, true);
+  lan_add_[0] = 0;
+  lan_peers_error_ = false;
+  lan_peers_status_ = "Added " + address +
+                      (ht::lan::IsLanAddress(ip) ? "." : " (outside your LAN, trusted for VPN play).");
+}
+
+// ht_lan_peers as a list: the addresses asked for games directly, and accepted even
+// outside the private ranges, like one typed with hold Back in the game.
+void HtSettingsDialog::DrawLanPeers() {
+  auto entries = ht::lan::SplitPeerList(rex::cvar::GetFlagByName("ht_lan_peers"));
+  ImGui::PushID("ht_lan_peers");
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("Saved addresses");
+  HelpMarker("Friends' IPv4 addresses, asked for games directly and accepted even outside the "
+             "private ranges: for networks that block broadcasts, and for VPNs such as Tailscale "
+             "(100.x) or Radmin VPN (26.x). Over a VPN, both players add each other. Saved as "
+             "ht_lan_peers, used from the next Multiplayer search.");
+  ImGui::SameLine(kLabelWidth);
+  if (rex::cvar::GetFlagByName("ht_lan_play") == "false") {
+    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "LAN play is off (ht_lan_play)");
+    ImGui::Dummy(ImVec2(kLabelWidth - 8.0f, 0.0f));
+    ImGui::SameLine();
+  }
+
+  int remove = -1;
+  if (entries.empty()) {
+    ImGui::TextDisabled("None. Games on this network are found without any.");
+  }
+  for (int i = 0; i < int(entries.size()); ++i) {
+    if (i > 0) {
+      ImGui::Dummy(ImVec2(kLabelWidth - 8.0f, 0.0f));
+      ImGui::SameLine();
+    }
+    ImGui::PushID(i);
+    uint32_t ip = 0;
+    const std::string problem = ht::lan::CheckPeerAddress(entries[i], &ip);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(entries[i].c_str());
+    ImGui::SameLine(kLabelWidth + 140.0f);
+    if (ImGui::SmallButton("Remove")) {
+      remove = i;
+    }
+    ImGui::SameLine();
+    if (!problem.empty()) {
+      ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "ignored (?)");
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", problem.c_str());
+      }
+    } else if (!ht::lan::IsLanAddress(ip)) {
+      ImGui::TextDisabled("outside your LAN (VPN)");
+    } else {
+      ImGui::NewLine();
+    }
+    ImGui::PopID();
+  }
+  if (remove >= 0) {
+    const std::string removed = entries[size_t(remove)];
+    entries.erase(entries.begin() + remove);
+    ht::lan::SavePeerList(entries, config_path_);
+    const auto ip = ht::lan::ParseAddress(removed);
+    if (ip && std::none_of(entries.begin(), entries.end(),
+                           [&](const std::string& e) { return ht::lan::ParseAddress(e) == ip; })) {
+      ht::lan::SavedPeerChanged(*ip, false);
+    }
+    lan_peers_error_ = false;
+    lan_peers_status_ = "Removed " + removed + ".";
+  }
+
+  ImGui::Dummy(ImVec2(kLabelWidth - 8.0f, 0.0f));
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(kWidgetWidth);
+  if (lan_add_focus_) {
+    ImGui::SetKeyboardFocusHere();
+    lan_add_focus_ = false;
+  }
+  const bool entered = ImGui::InputTextWithHint("##add", "e.g. 192.168.1.20", lan_add_,
+                                                sizeof(lan_add_),
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+  ImGui::SameLine();
+  if (ImGui::Button("Add") || entered) {
+    AddLanPeer(entries);
+    // Enter keeps the cursor in the field, so several addresses go in in a row.
+    lan_add_focus_ = entered;
+  }
+  if (!lan_peers_status_.empty()) {
+    ImGui::Dummy(ImVec2(kLabelWidth - 8.0f, 0.0f));
+    ImGui::SameLine();
+    if (lan_peers_error_) {
+      ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f), "%s", lan_peers_status_.c_str());
+    } else {
+      ImGui::TextDisabled("%s", lan_peers_status_.c_str());
+    }
+  }
+  ImGui::PopID();
+}
+
 void HtSettingsDialog::DrawSaveTools() {
   const auto save = FindSavePath(user_data_root_);
 
@@ -874,6 +1046,12 @@ void HtSettingsDialog::DrawRows(const HtRow* rows, int count, const std::string&
         break;
       case HtRowKind::kAbout:
         DrawAbout();
+        break;
+      case HtRowKind::kLanName:
+        DrawLanName();
+        break;
+      case HtRowKind::kLanPeers:
+        DrawLanPeers();
         break;
     }
   }
@@ -1000,6 +1178,12 @@ void HtSettingsDialog::OnDraw(ImGuiIO& /*io*/) {
       }
       ImGui::Spacing();
       DrawRows(tab.rows, tab.row_count, filter);
+      // A tab with no cvar rows has nothing to reset.
+      if (std::none_of(tab.rows, tab.rows + tab.row_count,
+                       [](const HtRow& row) { return row.cvar != nullptr; })) {
+        ImGui::EndTabItem();
+        continue;
+      }
       ImGui::Spacing();
       ImGui::Separator();
       ImGui::PushID(tab.name);

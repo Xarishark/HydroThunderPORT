@@ -226,7 +226,7 @@ std::string CheckPeerAddress(const std::string& text, uint32_t* ip) {
   if (std::any_of(text.begin(), text.end(), [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
       }))
-    return "Names are not supported. Use an IPv4 address like 192.168.1.20.";
+    return "Use an IPv4 address; names are not supported.";
   const auto parsed = ParseAddress(text);
   if (!parsed) return "Not an IPv4 address (like 192.168.1.20).";
   // 0/8 means "this network"; 224 and up are multicast, reserved and broadcast.

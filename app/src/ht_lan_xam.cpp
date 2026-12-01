@@ -1553,6 +1553,17 @@ void JoinAddress(uint32_t ip) {
   REXLOG_WARN("[ht-lan] looking for games at {}", AddressToString(ip));
 }
 
+void SavedPeerChanged(uint32_t ip, bool saved) {
+  if (!Enabled()) return;
+  auto& lan = Lan::Get();
+  std::lock_guard<std::mutex> lock(lan.mutex);
+  // Not running yet: StartDiscovery reads ht_lan_peers when a Multiplayer screen
+  // first needs it, so the settings panel never opens the network by itself.
+  if (!lan.discovery.running()) return;
+  if (saved) lan.discovery.AddTrustedPeer(ip);
+  else lan.discovery.RemoveTrustedPeer(ip);
+}
+
 
 }  // namespace ht::lan
 

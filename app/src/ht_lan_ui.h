@@ -33,6 +33,10 @@ void LeaveJoinList();
 // Trusts `ip` (host order) even outside the LAN ranges, as a player typed it, and
 // asks it for games right away.
 void JoinAddress(uint32_t ip);
+// A saved address (ht_lan_peers) was added or removed in the settings panel. A running
+// discovery starts or stops asking and trusting it; otherwise nothing happens until a
+// Multiplayer screen starts discovery, which reads ht_lan_peers.
+void SavedPeerChanged(uint32_t ip, bool saved);
 
 // Implemented in ht_lan_panel.cpp. `gamepad` is the guest X_INPUT_GAMEPAD (big-endian).
 void FilterPad(uint32_t user, uint8_t* gamepad);

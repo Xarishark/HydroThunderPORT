@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include <rex/ui/imgui_dialog.h>
 
@@ -41,6 +42,8 @@ enum class HtRowKind {
   kFrameRate,  // vsync + video_mode_refresh_rate, as one coherent control
   kSaveTools,  // save file status and the "back up now" button
   kAbout,      // build identity and the player-facing keybinds
+  kLanName,    // ht_player_name_1, applied to the profile as well (LAN play)
+  kLanPeers,   // ht_lan_peers, as a list with add and remove (LAN play)
 };
 
 // A single row. The panel is described entirely by tables of these, so the
@@ -104,6 +107,11 @@ class HtSettingsDialog : public rex::ui::ImGuiDialog {
   // this is in the player-facing panel rather than a script.
   void DrawSaveTools();
   void DrawAbout();
+  // Multiplayer tab. Both save on every change, through the same calls the in-game
+  // LAN screens use (ht_lan_ui.h), so there is one name and one address list.
+  void DrawLanName();
+  void DrawLanPeers();
+  void AddLanPeer(std::vector<std::string>& entries);
 
   // Renders a table of rows. When `filter` is non-empty only rows whose label
   // or cvar name contains it are drawn, and the structural rows (separators,
@@ -143,6 +151,15 @@ class HtSettingsDialog : public rex::ui::ImGuiDialog {
   // whole tab is not something to do by accident on a misclick.
   int reset_armed_tab_ = -1;
   std::function<void(bool)> on_fps_toggle_;
+  // Multiplayer tab: the name field (refreshed from the setting unless being typed
+  // in), the address being added, and the last result of each.
+  char lan_name_[16] = {};
+  bool lan_name_editing_ = false;
+  std::string lan_name_status_;
+  char lan_add_[64] = {};
+  bool lan_add_focus_ = false;
+  std::string lan_peers_status_;
+  bool lan_peers_error_ = false;
   bool restart_pending_ = false;
   bool saved_ = false;
 };
