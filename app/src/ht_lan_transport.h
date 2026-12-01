@@ -38,6 +38,17 @@ std::string AddressToString(uint32_t ip);
 // Parses dotted IPv4; returns nullopt for anything else.
 std::optional<uint32_t> ParseAddress(const std::string& text);
 
+// Saved addresses (ht_lan_peers): comma separated, e.g. "192.168.1.20, 100.101.102.103".
+// The player chose each one, so like a typed address it is queried and trusted even
+// outside the LAN ranges.
+constexpr size_t kMaxSavedPeers = 16;
+// The trimmed, non-empty entries, as written (invalid ones included).
+std::vector<std::string> SplitPeerList(const std::string& text);
+std::string JoinPeerList(const std::vector<std::string>& entries);
+// Empty when `text` is an address another player can have (and `*ip` is set), else a
+// short reason for the player. IPv4 only: names and ports are not supported.
+std::string CheckPeerAddress(const std::string& text, uint32_t* ip);
+
 struct Interface {
   uint32_t address = 0;
   uint32_t broadcast = 0;
@@ -192,6 +203,8 @@ class Discovery {
   // An address the player typed (join by IP): queried like a peer and accepted even
   // outside the LAN ranges, so a VPN friend (Tailscale 100.x, Radmin 26.x) can play.
   void AddTrustedPeer(uint32_t address);
+  // Stops querying and trusting an address (a saved one the player removed).
+  void RemoveTrustedPeer(uint32_t address);
   bool IsTrusted(uint32_t address) const;
 
   DiscoveryStats stats() const;

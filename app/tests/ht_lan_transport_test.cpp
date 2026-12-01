@@ -113,6 +113,36 @@ void TestAddresses() {
   CHECK(AddressToString(*ParseAddress("192.168.1.20")) == "192.168.1.20");
 }
 
+void TestPeerList() {
+  CHECK(SplitPeerList("").empty());
+  CHECK(SplitPeerList(" , ,").empty());
+  const auto entries = SplitPeerList(" 192.168.1.20,100.101.102.103 ,  junk,,10.0.0.5 ");
+  CHECK(entries.size() == 4);
+  CHECK(entries[0] == "192.168.1.20" && entries[1] == "100.101.102.103");
+  CHECK(entries[2] == "junk" && entries[3] == "10.0.0.5");
+  CHECK(JoinPeerList(entries) == "192.168.1.20, 100.101.102.103, junk, 10.0.0.5");
+  CHECK(SplitPeerList(JoinPeerList(entries)) == entries);
+  CHECK(JoinPeerList({}).empty());
+
+  uint32_t ip = 0;
+  CHECK(CheckPeerAddress("192.168.1.20", &ip).empty() && ip == *ParseAddress("192.168.1.20"));
+  CHECK(CheckPeerAddress("100.101.102.103", &ip).empty());  // a VPN friend
+  CHECK(CheckPeerAddress("26.1.2.3", nullptr).empty());
+  ip = 7;
+  CHECK(!CheckPeerAddress("", &ip).empty() && ip == 7);
+  CHECK(!CheckPeerAddress("192.168.1.20:36000", &ip).empty() && ip == 7);
+  CHECK(!CheckPeerAddress("fe80::1", &ip).empty());
+  CHECK(!CheckPeerAddress("friend.local", &ip).empty());
+  CHECK(!CheckPeerAddress("1.2.3", &ip).empty());
+  CHECK(!CheckPeerAddress("1.2.3.4.5", &ip).empty());
+  CHECK(!CheckPeerAddress("300.1.1.1", &ip).empty());
+  CHECK(!CheckPeerAddress("1.2.3.4 x", &ip).empty());
+  CHECK(!CheckPeerAddress("0.0.0.0", &ip).empty());
+  CHECK(!CheckPeerAddress("0.1.2.3", &ip).empty());
+  CHECK(!CheckPeerAddress("224.0.0.1", &ip).empty());
+  CHECK(!CheckPeerAddress("255.255.255.255", &ip).empty() && ip == 7);
+}
+
 void TestPorts() {
   PortMap map;
   map.base = 36000;
@@ -488,6 +518,12 @@ void TestLoopback() {
   const auto sent_before = outside.stats().sent;
   outside.Search(50ms);
   CHECK(outside.stats().sent == sent_before + 1);  // the friend, not 8.8.8.8
+  // Removing a saved address stops both the queries and the trust.
+  outside.RemoveTrustedPeer(vpn_friend);
+  CHECK(!outside.IsTrusted(vpn_friend));
+  const auto sent_after_remove = outside.stats().sent;
+  outside.Search(50ms);
+  CHECK(outside.stats().sent == sent_after_remove);
   outside.Stop();
 
   // Host stops cleanly (quits the game): Stop() sends LEAVE.
@@ -631,6 +667,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   TestAddresses();
+  TestPeerList();
   TestPorts();
   TestRoundTrip();
   TestMalformed();

@@ -198,6 +198,43 @@ std::optional<uint32_t> ParseAddress(const std::string& text) {
   return ip;
 }
 
+std::vector<std::string> SplitPeerList(const std::string& text) {
+  std::vector<std::string> entries;
+  for (size_t pos = 0; pos <= text.size();) {
+    size_t comma = text.find(',', pos);
+    if (comma == std::string::npos) comma = text.size();
+    std::string item = text.substr(pos, comma - pos);
+    item.erase(0, item.find_first_not_of(" \t"));
+    item.erase(item.find_last_not_of(" \t") + 1);
+    if (!item.empty()) entries.push_back(std::move(item));
+    pos = comma + 1;
+  }
+  return entries;
+}
+
+std::string JoinPeerList(const std::vector<std::string>& entries) {
+  std::string text;
+  for (const auto& entry : entries) text += (text.empty() ? "" : ", ") + entry;
+  return text;
+}
+
+std::string CheckPeerAddress(const std::string& text, uint32_t* ip) {
+  if (text.empty()) return "Type an address first.";
+  const auto colons = std::count(text.begin(), text.end(), ':');
+  if (colons > 1) return "Only IPv4 addresses are supported.";
+  if (colons == 1) return "Leave out the port: everyone uses the same ht_lan_port.";
+  if (std::any_of(text.begin(), text.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+      }))
+    return "Names are not supported. Use an IPv4 address like 192.168.1.20.";
+  const auto parsed = ParseAddress(text);
+  if (!parsed) return "Not an IPv4 address (like 192.168.1.20).";
+  // 0/8 means "this network"; 224 and up are multicast, reserved and broadcast.
+  if ((*parsed >> 24) == 0 || (*parsed >> 24) >= 224) return "That address cannot be a player.";
+  if (ip) *ip = *parsed;
+  return {};
+}
+
 std::vector<Interface> LocalInterfaces() {
   std::vector<Interface> result;
 #if defined(_WIN32)
@@ -590,6 +627,14 @@ void Discovery::AddTrustedPeer(uint32_t address) {
   if (std::find(options_.peers.begin(), options_.peers.end(), peer) == options_.peers.end())
     options_.peers.push_back(peer);
   Send(EncodeQuery(options_.title_id, options_.instance), peer);
+}
+
+void Discovery::RemoveTrustedPeer(uint32_t address) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  trusted_.erase(std::remove(trusted_.begin(), trusted_.end(), address), trusted_.end());
+  options_.peers.erase(std::remove_if(options_.peers.begin(), options_.peers.end(),
+                                      [&](const auto& p) { return p.first == address; }),
+                       options_.peers.end());
 }
 
 bool Discovery::IsTrusted(uint32_t address) const {
