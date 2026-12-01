@@ -63,8 +63,9 @@ ht_lan_play = true
 ht_lan_port = 36000
 # This computer's LAN address to give other players; empty picks it automatically.
 ht_lan_address = ""
-# Addresses to look for games at when the network blocks broadcasts, e.g.
-# "192.168.1.20, 192.168.1.21".
+# Addresses to look for games at when the network blocks broadcasts or the other
+# player is on a VPN, e.g. "192.168.1.20, 100.101.102.103". Like an address typed
+# with join by IP, each one is trusted even outside the private ranges.
 ht_lan_peers = ""
 # Packets are only accepted from private and link-local addresses unless this is on.
 ht_lan_allow_any_address = false

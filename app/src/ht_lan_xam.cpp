@@ -71,7 +71,7 @@ REXCVAR_DEFINE_STRING(ht_lan_address, "", "Network",
                       "This computer's LAN IPv4 address to give other players (empty = automatic)");
 REXCVAR_DEFINE_STRING(ht_lan_peers, "", "Network",
                       "Extra IPv4 addresses to look for games at, comma separated (for networks "
-                      "that block broadcasts)");
+                      "that block broadcasts, or VPN friends); trusted even outside the LAN");
 REXCVAR_DEFINE_BOOL(ht_lan_allow_any_address, false, "Network",
                     "Accept game packets from any address, not only private and link-local ones");
 REXCVAR_DEFINE_BOOL(ht_lan_trace, false, "Network", "Log every LAN play call (for bug reports)");
@@ -261,21 +261,18 @@ class Lan {
     // computer (127.0.0.1 and 127.0.0.2, say) can use the same ports.
     if (address_fixed) o.bind_address = address;
     if ((address >> 24) == 127) o.broadcast = false;
-    std::string peers = REXCVAR_GET(ht_lan_peers);
-    for (size_t pos = 0; pos <= peers.size();) {
-      size_t comma = peers.find(',', pos);
-      if (comma == std::string::npos) comma = peers.size();
-      std::string item = peers.substr(pos, comma - pos);
-      item.erase(0, item.find_first_not_of(' '));
-      item.erase(item.find_last_not_of(' ') + 1);
-      auto ip = ht::lan::ParseAddress(item);
-      if (ip && !o.allow_any_source && !ht::lan::IsLanAddress(*ip)) {
-        REXLOG_WARN("[ht-lan] ignoring ht_lan_peers entry {} (not a LAN address)", item);
-      } else if (ip) {
-        o.peers.emplace_back(*ip, o.port);
+    // Saved addresses were chosen by the player (settings panel or config), so one
+    // outside the LAN ranges is trusted like a typed one: a VPN friend stays saved.
+    std::vector<uint32_t> outside;
+    for (const auto& item : ht::lan::SplitPeerList(REXCVAR_GET(ht_lan_peers))) {
+      uint32_t ip = 0;
+      if (const auto problem = ht::lan::CheckPeerAddress(item, &ip); !problem.empty()) {
+        REXLOG_WARN("[ht-lan] ignoring ht_lan_peers entry \"{}\": {}", item, problem);
+      } else if (o.allow_any_source || ht::lan::IsLanAddress(ip)) {
+        o.peers.emplace_back(ip, o.port);
+      } else {
+        outside.push_back(ip);
       }
-      else if (!item.empty()) REXLOG_WARN("[ht-lan] ignoring ht_lan_peers entry \"{}\"", item);
-      pos = comma + 1;
     }
     std::string error;
     if (!discovery.Start(o, &error)) {
@@ -284,6 +281,11 @@ class Lan {
       return false;
     }
     discovery.SetLocalXnAddr(LocalXnAddr());
+    for (uint32_t ip : outside) {
+      discovery.AddTrustedPeer(ip);
+      REXLOG_WARN("[ht-lan] trusting saved address {} (outside the LAN)",
+                  ht::lan::AddressToString(ip));
+    }
     return true;
   }
 
